@@ -554,7 +554,9 @@ type Push struct {
 	// deliver code and reason natively (e.g. in a WebSocket close frame).
 	Disconnect *Disconnect `protobuf:"bytes,11,opt,name=disconnect,proto3" json:"disconnect,omitempty"`
 	// Connection credentials refreshed on the server side.
-	Refresh       *Refresh `protobuf:"bytes,12,opt,name=refresh,proto3" json:"refresh,omitempty"`
+	Refresh *Refresh `protobuf:"bytes,12,opt,name=refresh,proto3" json:"refresh,omitempty"`
+	// A new resume ticket replacing the held one, or a clear (ttl 0).
+	Rsm           *Resume `protobuf:"bytes,13,opt,name=rsm,proto3" json:"rsm,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -662,6 +664,13 @@ func (x *Push) GetDisconnect() *Disconnect {
 func (x *Push) GetRefresh() *Refresh {
 	if x != nil {
 		return x.Refresh
+	}
+	return nil
+}
+
+func (x *Push) GetRsm() *Resume {
+	if x != nil {
+		return x.Rsm
 	}
 	return nil
 }
@@ -1600,6 +1609,8 @@ type ConnectRequest struct {
 	// replies with the subset it enabled in ConnectResult.flag.
 	//
 	//	1 << 0  dictionary compression, see Dictionary.
+	//	1 << 1  resume tickets, see Resume. The server issues tickets only to
+	//	        clients that set it.
 	Flag int64 `protobuf:"varint,7,opt,name=flag,proto3" json:"flag,omitempty"`
 	// Application context this connection belongs to - which view, screen or
 	// client kind it is. Connections sharing a profile see traffic of a similar
@@ -1623,7 +1634,17 @@ type ConnectRequest struct {
 	// given, which is the one it needs when reconnecting to the same profile. The
 	// cost is one extra transfer per hop during a rolling deploy where nodes
 	// disagree, which is bounded and small.
-	Dict          string `protobuf:"bytes,8,opt,name=dict,proto3" json:"dict,omitempty"`
+	Dict string `protobuf:"bytes,8,opt,name=dict,proto3" json:"dict,omitempty"`
+	// Resume ticket from a previous connection, see Resume. When the server
+	// accepts it, the connection is restored without re-authorization and token
+	// and data are not used; otherwise the connect proceeds as without it, so
+	// token and data must still be sent.
+	//
+	// The ticket is opaque: the client sends back exactly what it was given, in
+	// the field it arrived in. rsm is set on Protobuf connections, rsm_b64 on
+	// JSON connections (where a bytes field carries raw JSON).
+	Rsm           Raw    `protobuf:"bytes,10,opt,name=rsm,proto3" json:"rsm,omitempty"`
+	RsmB64        string `protobuf:"bytes,11,opt,name=rsm_b64,json=rsmB64,proto3" json:"rsm_b64,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1721,6 +1742,20 @@ func (x *ConnectRequest) GetDict() string {
 	return ""
 }
 
+func (x *ConnectRequest) GetRsm() []byte {
+	if x != nil {
+		return x.Rsm
+	}
+	return nil
+}
+
+func (x *ConnectRequest) GetRsmB64() string {
+	if x != nil {
+		return x.RsmB64
+	}
+	return ""
+}
+
 // ConnectResult is the result of a successful connect.
 type ConnectResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1764,7 +1799,12 @@ type ConnectResult struct {
 	// rule to get wrong: this frame is raw, and every frame after it is
 	// compressed. It carries only an id when the client advertised that same id in
 	// ConnectRequest.dict, since the client already holds the bytes.
-	Dict          *Dictionary `protobuf:"bytes,13,opt,name=dict,proto3" json:"dict,omitempty"`
+	Dict *Dictionary `protobuf:"bytes,13,opt,name=dict,proto3" json:"dict,omitempty"`
+	// Resume ticket for the next connect, when the server issued one. A connect
+	// reply without it means the client must drop any ticket it holds.
+	Rsm *Resume `protobuf:"bytes,14,opt,name=rsm,proto3" json:"rsm,omitempty"`
+	// Set when the connection was restored from a resume ticket, informational.
+	Resumed       bool `protobuf:"varint,15,opt,name=resumed,proto3" json:"resumed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1888,6 +1928,20 @@ func (x *ConnectResult) GetDict() *Dictionary {
 		return x.Dict
 	}
 	return nil
+}
+
+func (x *ConnectResult) GetRsm() *Resume {
+	if x != nil {
+		return x.Rsm
+	}
+	return nil
+}
+
+func (x *ConnectResult) GetResumed() bool {
+	if x != nil {
+		return x.Resumed
+	}
+	return false
 }
 
 // RefreshRequest refreshes an expiring connection with a new token.
@@ -2051,6 +2105,10 @@ type SubscribeRequest struct {
 	//	1 << 1  reject unrecovered: fail the subscription with error 112
 	//	        (unrecoverable position) instead of succeeding with
 	//	        SubscribeResult.recovered unset when recovery is not possible.
+	//	1 << 2  resume: authorize against the connection's resume ticket
+	//	        instead of token and proxies. Ignored when the connection was
+	//	        not resumed or the channel is not in the ticket, so token and
+	//	        data must still be sent.
 	Flag int64 `protobuf:"varint,14,opt,name=flag,proto3" json:"flag,omitempty"`
 	// Subscription type:
 	//
@@ -2278,8 +2336,11 @@ type SubscribeResult struct {
 	// Interval in milliseconds. When > 0 the SDK should debounce client
 	// publications to this channel; the first one is not debounced.
 	PublishDebounce uint32 `protobuf:"varint,19,opt,name=publish_debounce,json=publishDebounce,proto3" json:"publish_debounce,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Set when the subscription was authorized from the connection's resume
+	// ticket, informational.
+	Resumed       bool `protobuf:"varint,20,opt,name=resumed,proto3" json:"resumed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SubscribeResult) Reset() {
@@ -2431,6 +2492,81 @@ func (x *SubscribeResult) GetPublishDebounce() uint32 {
 	return 0
 }
 
+func (x *SubscribeResult) GetResumed() bool {
+	if x != nil {
+		return x.Resumed
+	}
+	return false
+}
+
+// Resume carries a resume ticket: an opaque, encrypted proof of what the
+// server decided about a connection, which lets a reconnect skip
+// re-authorization. The client keeps it in memory only, never in storage.
+type Resume struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ticket. ticket is set on Protobuf connections, ticket_b64 (standard
+	// base64 with padding) on JSON connections. Opaque: sent back unchanged in
+	// ConnectRequest.rsm or ConnectRequest.rsm_b64 respectively.
+	Ticket    Raw    `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	TicketB64 string `protobuf:"bytes,2,opt,name=ticket_b64,json=ticketB64,proto3" json:"ticket_b64,omitempty"`
+	// Seconds the ticket stays usable from the moment it was received. Zero
+	// means clear: drop the held ticket.
+	Ttl           uint32 `protobuf:"varint,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Resume) Reset() {
+	*x = Resume{}
+	mi := &file_client_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Resume) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Resume) ProtoMessage() {}
+
+func (x *Resume) ProtoReflect() protoreflect.Message {
+	mi := &file_client_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Resume.ProtoReflect.Descriptor instead.
+func (*Resume) Descriptor() ([]byte, []int) {
+	return file_client_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *Resume) GetTicket() []byte {
+	if x != nil {
+		return x.Ticket
+	}
+	return nil
+}
+
+func (x *Resume) GetTicketB64() string {
+	if x != nil {
+		return x.TicketB64
+	}
+	return ""
+}
+
+func (x *Resume) GetTtl() uint32 {
+	if x != nil {
+		return x.Ttl
+	}
+	return 0
+}
+
 // KeyedItem is a key the client tracks in a shared poll subscription.
 type KeyedItem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2445,7 +2581,7 @@ type KeyedItem struct {
 
 func (x *KeyedItem) Reset() {
 	*x = KeyedItem{}
-	mi := &file_client_proto_msgTypes[22]
+	mi := &file_client_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2457,7 +2593,7 @@ func (x *KeyedItem) String() string {
 func (*KeyedItem) ProtoMessage() {}
 
 func (x *KeyedItem) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[22]
+	mi := &file_client_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2470,7 +2606,7 @@ func (x *KeyedItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyedItem.ProtoReflect.Descriptor instead.
 func (*KeyedItem) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{22}
+	return file_client_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *KeyedItem) GetKey() string {
@@ -2502,7 +2638,7 @@ type TrackBatch struct {
 
 func (x *TrackBatch) Reset() {
 	*x = TrackBatch{}
-	mi := &file_client_proto_msgTypes[23]
+	mi := &file_client_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2514,7 +2650,7 @@ func (x *TrackBatch) String() string {
 func (*TrackBatch) ProtoMessage() {}
 
 func (x *TrackBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[23]
+	mi := &file_client_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2527,7 +2663,7 @@ func (x *TrackBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrackBatch.ProtoReflect.Descriptor instead.
 func (*TrackBatch) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{23}
+	return file_client_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TrackBatch) GetSignature() string {
@@ -2568,7 +2704,7 @@ type SubRefreshRequest struct {
 
 func (x *SubRefreshRequest) Reset() {
 	*x = SubRefreshRequest{}
-	mi := &file_client_proto_msgTypes[24]
+	mi := &file_client_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2580,7 +2716,7 @@ func (x *SubRefreshRequest) String() string {
 func (*SubRefreshRequest) ProtoMessage() {}
 
 func (x *SubRefreshRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[24]
+	mi := &file_client_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2593,7 +2729,7 @@ func (x *SubRefreshRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubRefreshRequest.ProtoReflect.Descriptor instead.
 func (*SubRefreshRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{24}
+	return file_client_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *SubRefreshRequest) GetChannel() string {
@@ -2648,7 +2784,7 @@ type SubRefreshResult struct {
 
 func (x *SubRefreshResult) Reset() {
 	*x = SubRefreshResult{}
-	mi := &file_client_proto_msgTypes[25]
+	mi := &file_client_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2660,7 +2796,7 @@ func (x *SubRefreshResult) String() string {
 func (*SubRefreshResult) ProtoMessage() {}
 
 func (x *SubRefreshResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[25]
+	mi := &file_client_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2673,7 +2809,7 @@ func (x *SubRefreshResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubRefreshResult.ProtoReflect.Descriptor instead.
 func (*SubRefreshResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{25}
+	return file_client_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *SubRefreshResult) GetExpires() bool {
@@ -2708,7 +2844,7 @@ type UnsubscribeRequest struct {
 
 func (x *UnsubscribeRequest) Reset() {
 	*x = UnsubscribeRequest{}
-	mi := &file_client_proto_msgTypes[26]
+	mi := &file_client_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2720,7 +2856,7 @@ func (x *UnsubscribeRequest) String() string {
 func (*UnsubscribeRequest) ProtoMessage() {}
 
 func (x *UnsubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[26]
+	mi := &file_client_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2733,7 +2869,7 @@ func (x *UnsubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsubscribeRequest.ProtoReflect.Descriptor instead.
 func (*UnsubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{26}
+	return file_client_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *UnsubscribeRequest) GetChannel() string {
@@ -2752,7 +2888,7 @@ type UnsubscribeResult struct {
 
 func (x *UnsubscribeResult) Reset() {
 	*x = UnsubscribeResult{}
-	mi := &file_client_proto_msgTypes[27]
+	mi := &file_client_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2764,7 +2900,7 @@ func (x *UnsubscribeResult) String() string {
 func (*UnsubscribeResult) ProtoMessage() {}
 
 func (x *UnsubscribeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[27]
+	mi := &file_client_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2777,7 +2913,7 @@ func (x *UnsubscribeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnsubscribeResult.ProtoReflect.Descriptor instead.
 func (*UnsubscribeResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{27}
+	return file_client_proto_rawDescGZIP(), []int{28}
 }
 
 // PublishRequest publishes data to a channel.
@@ -2800,7 +2936,7 @@ type PublishRequest struct {
 
 func (x *PublishRequest) Reset() {
 	*x = PublishRequest{}
-	mi := &file_client_proto_msgTypes[28]
+	mi := &file_client_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2812,7 +2948,7 @@ func (x *PublishRequest) String() string {
 func (*PublishRequest) ProtoMessage() {}
 
 func (x *PublishRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[28]
+	mi := &file_client_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2825,7 +2961,7 @@ func (x *PublishRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishRequest.ProtoReflect.Descriptor instead.
 func (*PublishRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{28}
+	return file_client_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *PublishRequest) GetChannel() string {
@@ -2872,7 +3008,7 @@ type PublishResult struct {
 
 func (x *PublishResult) Reset() {
 	*x = PublishResult{}
-	mi := &file_client_proto_msgTypes[29]
+	mi := &file_client_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2884,7 +3020,7 @@ func (x *PublishResult) String() string {
 func (*PublishResult) ProtoMessage() {}
 
 func (x *PublishResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[29]
+	mi := &file_client_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2897,7 +3033,7 @@ func (x *PublishResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishResult.ProtoReflect.Descriptor instead.
 func (*PublishResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{29}
+	return file_client_proto_rawDescGZIP(), []int{30}
 }
 
 // PresenceRequest asks for the presence information of a channel.
@@ -2911,7 +3047,7 @@ type PresenceRequest struct {
 
 func (x *PresenceRequest) Reset() {
 	*x = PresenceRequest{}
-	mi := &file_client_proto_msgTypes[30]
+	mi := &file_client_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2923,7 +3059,7 @@ func (x *PresenceRequest) String() string {
 func (*PresenceRequest) ProtoMessage() {}
 
 func (x *PresenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[30]
+	mi := &file_client_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2936,7 +3072,7 @@ func (x *PresenceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceRequest.ProtoReflect.Descriptor instead.
 func (*PresenceRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{30}
+	return file_client_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *PresenceRequest) GetChannel() string {
@@ -2957,7 +3093,7 @@ type PresenceResult struct {
 
 func (x *PresenceResult) Reset() {
 	*x = PresenceResult{}
-	mi := &file_client_proto_msgTypes[31]
+	mi := &file_client_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2969,7 +3105,7 @@ func (x *PresenceResult) String() string {
 func (*PresenceResult) ProtoMessage() {}
 
 func (x *PresenceResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[31]
+	mi := &file_client_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2982,7 +3118,7 @@ func (x *PresenceResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceResult.ProtoReflect.Descriptor instead.
 func (*PresenceResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{31}
+	return file_client_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *PresenceResult) GetPresence() map[string]*ClientInfo {
@@ -3003,7 +3139,7 @@ type PresenceStatsRequest struct {
 
 func (x *PresenceStatsRequest) Reset() {
 	*x = PresenceStatsRequest{}
-	mi := &file_client_proto_msgTypes[32]
+	mi := &file_client_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3015,7 +3151,7 @@ func (x *PresenceStatsRequest) String() string {
 func (*PresenceStatsRequest) ProtoMessage() {}
 
 func (x *PresenceStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[32]
+	mi := &file_client_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3028,7 +3164,7 @@ func (x *PresenceStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceStatsRequest.ProtoReflect.Descriptor instead.
 func (*PresenceStatsRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{32}
+	return file_client_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PresenceStatsRequest) GetChannel() string {
@@ -3051,7 +3187,7 @@ type PresenceStatsResult struct {
 
 func (x *PresenceStatsResult) Reset() {
 	*x = PresenceStatsResult{}
-	mi := &file_client_proto_msgTypes[33]
+	mi := &file_client_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3063,7 +3199,7 @@ func (x *PresenceStatsResult) String() string {
 func (*PresenceStatsResult) ProtoMessage() {}
 
 func (x *PresenceStatsResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[33]
+	mi := &file_client_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3076,7 +3212,7 @@ func (x *PresenceStatsResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PresenceStatsResult.ProtoReflect.Descriptor instead.
 func (*PresenceStatsResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{33}
+	return file_client_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PresenceStatsResult) GetNumClients() uint32 {
@@ -3107,7 +3243,7 @@ type StreamPosition struct {
 
 func (x *StreamPosition) Reset() {
 	*x = StreamPosition{}
-	mi := &file_client_proto_msgTypes[34]
+	mi := &file_client_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3119,7 +3255,7 @@ func (x *StreamPosition) String() string {
 func (*StreamPosition) ProtoMessage() {}
 
 func (x *StreamPosition) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[34]
+	mi := &file_client_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3132,7 +3268,7 @@ func (x *StreamPosition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamPosition.ProtoReflect.Descriptor instead.
 func (*StreamPosition) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{34}
+	return file_client_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *StreamPosition) GetOffset() uint64 {
@@ -3171,7 +3307,7 @@ type HistoryRequest struct {
 
 func (x *HistoryRequest) Reset() {
 	*x = HistoryRequest{}
-	mi := &file_client_proto_msgTypes[35]
+	mi := &file_client_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3183,7 +3319,7 @@ func (x *HistoryRequest) String() string {
 func (*HistoryRequest) ProtoMessage() {}
 
 func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[35]
+	mi := &file_client_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3196,7 +3332,7 @@ func (x *HistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryRequest.ProtoReflect.Descriptor instead.
 func (*HistoryRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{35}
+	return file_client_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *HistoryRequest) GetChannel() string {
@@ -3242,7 +3378,7 @@ type HistoryResult struct {
 
 func (x *HistoryResult) Reset() {
 	*x = HistoryResult{}
-	mi := &file_client_proto_msgTypes[36]
+	mi := &file_client_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3254,7 +3390,7 @@ func (x *HistoryResult) String() string {
 func (*HistoryResult) ProtoMessage() {}
 
 func (x *HistoryResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[36]
+	mi := &file_client_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3267,7 +3403,7 @@ func (x *HistoryResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryResult.ProtoReflect.Descriptor instead.
 func (*HistoryResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{36}
+	return file_client_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *HistoryResult) GetPublications() []*Publication {
@@ -3302,7 +3438,7 @@ type PingRequest struct {
 
 func (x *PingRequest) Reset() {
 	*x = PingRequest{}
-	mi := &file_client_proto_msgTypes[37]
+	mi := &file_client_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3314,7 +3450,7 @@ func (x *PingRequest) String() string {
 func (*PingRequest) ProtoMessage() {}
 
 func (x *PingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[37]
+	mi := &file_client_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3327,7 +3463,7 @@ func (x *PingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingRequest.ProtoReflect.Descriptor instead.
 func (*PingRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{37}
+	return file_client_proto_rawDescGZIP(), []int{38}
 }
 
 // PingResult is reserved for a response to PingRequest.
@@ -3339,7 +3475,7 @@ type PingResult struct {
 
 func (x *PingResult) Reset() {
 	*x = PingResult{}
-	mi := &file_client_proto_msgTypes[38]
+	mi := &file_client_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3351,7 +3487,7 @@ func (x *PingResult) String() string {
 func (*PingResult) ProtoMessage() {}
 
 func (x *PingResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[38]
+	mi := &file_client_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3364,7 +3500,7 @@ func (x *PingResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PingResult.ProtoReflect.Descriptor instead.
 func (*PingResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{38}
+	return file_client_proto_rawDescGZIP(), []int{39}
 }
 
 // RPCRequest is a remote procedure call handled by the application.
@@ -3380,7 +3516,7 @@ type RPCRequest struct {
 
 func (x *RPCRequest) Reset() {
 	*x = RPCRequest{}
-	mi := &file_client_proto_msgTypes[39]
+	mi := &file_client_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3392,7 +3528,7 @@ func (x *RPCRequest) String() string {
 func (*RPCRequest) ProtoMessage() {}
 
 func (x *RPCRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[39]
+	mi := &file_client_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3405,7 +3541,7 @@ func (x *RPCRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RPCRequest.ProtoReflect.Descriptor instead.
 func (*RPCRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{39}
+	return file_client_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RPCRequest) GetData() []byte {
@@ -3433,7 +3569,7 @@ type RPCResult struct {
 
 func (x *RPCResult) Reset() {
 	*x = RPCResult{}
-	mi := &file_client_proto_msgTypes[40]
+	mi := &file_client_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3445,7 +3581,7 @@ func (x *RPCResult) String() string {
 func (*RPCResult) ProtoMessage() {}
 
 func (x *RPCResult) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[40]
+	mi := &file_client_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3458,7 +3594,7 @@ func (x *RPCResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RPCResult.ProtoReflect.Descriptor instead.
 func (*RPCResult) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{40}
+	return file_client_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RPCResult) GetData() []byte {
@@ -3481,7 +3617,7 @@ type SendRequest struct {
 
 func (x *SendRequest) Reset() {
 	*x = SendRequest{}
-	mi := &file_client_proto_msgTypes[41]
+	mi := &file_client_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3493,7 +3629,7 @@ func (x *SendRequest) String() string {
 func (*SendRequest) ProtoMessage() {}
 
 func (x *SendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[41]
+	mi := &file_client_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3506,7 +3642,7 @@ func (x *SendRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendRequest.ProtoReflect.Descriptor instead.
 func (*SendRequest) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{41}
+	return file_client_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SendRequest) GetData() []byte {
@@ -3566,7 +3702,7 @@ type FilterNode struct {
 
 func (x *FilterNode) Reset() {
 	*x = FilterNode{}
-	mi := &file_client_proto_msgTypes[42]
+	mi := &file_client_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3578,7 +3714,7 @@ func (x *FilterNode) String() string {
 func (*FilterNode) ProtoMessage() {}
 
 func (x *FilterNode) ProtoReflect() protoreflect.Message {
-	mi := &file_client_proto_msgTypes[42]
+	mi := &file_client_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3591,7 +3727,7 @@ func (x *FilterNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilterNode.ProtoReflect.Descriptor instead.
 func (*FilterNode) Descriptor() ([]byte, []int) {
-	return file_client_proto_rawDescGZIP(), []int{42}
+	return file_client_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *FilterNode) GetOp() string {
@@ -3681,7 +3817,7 @@ const file_client_proto_rawDesc = "" +
 	"\x03rpc\x18\r \x01(\v2*.centrifugal.centrifuge.protocol.RPCResultR\x03rpc\x12H\n" +
 	"\arefresh\x18\x0e \x01(\v2..centrifugal.centrifuge.protocol.RefreshResultR\arefresh\x12R\n" +
 	"\vsub_refresh\x18\x0f \x01(\v21.centrifugal.centrifuge.protocol.SubRefreshResultR\n" +
-	"subRefreshJ\x04\b\x03\x10\x04\"\xa2\x05\n" +
+	"subRefreshJ\x04\b\x03\x10\x04\"\xdd\x05\n" +
 	"\x04Push\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\achannel\x18\x02 \x01(\tR\achannel\x12>\n" +
@@ -3696,7 +3832,8 @@ const file_client_proto_rawDesc = "" +
 	"\n" +
 	"disconnect\x18\v \x01(\v2+.centrifugal.centrifuge.protocol.DisconnectR\n" +
 	"disconnect\x12B\n" +
-	"\arefresh\x18\f \x01(\v2(.centrifugal.centrifuge.protocol.RefreshR\arefreshJ\x04\b\x03\x10\x04\"K\n" +
+	"\arefresh\x18\f \x01(\v2(.centrifugal.centrifuge.protocol.RefreshR\arefresh\x129\n" +
+	"\x03rsm\x18\r \x01(\v2'.centrifugal.centrifuge.protocol.ResumeR\x03rsmJ\x04\b\x03\x10\x04\"K\n" +
 	"\n" +
 	"Dictionary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -3771,7 +3908,7 @@ const file_client_proto_rawDesc = "" +
 	"\treconnect\x18\x03 \x01(\bR\treconnect\"5\n" +
 	"\aRefresh\x12\x18\n" +
 	"\aexpires\x18\x01 \x01(\bR\aexpires\x12\x10\n" +
-	"\x03ttl\x18\x02 \x01(\rR\x03ttl\"\xf9\x03\n" +
+	"\x03ttl\x18\x02 \x01(\rR\x03ttl\"\xa4\x04\n" +
 	"\x0eConnectRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x12M\n" +
@@ -3781,13 +3918,16 @@ const file_client_proto_rawDesc = "" +
 	"\aheaders\x18\x06 \x03(\v2<.centrifugal.centrifuge.protocol.ConnectRequest.HeadersEntryR\aheaders\x12\x12\n" +
 	"\x04flag\x18\a \x01(\x03R\x04flag\x12\x18\n" +
 	"\aprofile\x18\t \x01(\tR\aprofile\x12\x12\n" +
-	"\x04dict\x18\b \x01(\tR\x04dict\x1aj\n" +
+	"\x04dict\x18\b \x01(\tR\x04dict\x12\x10\n" +
+	"\x03rsm\x18\n" +
+	" \x01(\fR\x03rsm\x12\x17\n" +
+	"\arsm_b64\x18\v \x01(\tR\x06rsmB64\x1aj\n" +
 	"\tSubsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12G\n" +
 	"\x05value\x18\x02 \x01(\v21.centrifugal.centrifuge.protocol.SubscribeRequestR\x05value:\x028\x01\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf9\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xce\x04\n" +
 	"\rConnectResult\x12\x16\n" +
 	"\x06client\x18\x01 \x01(\tR\x06client\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x18\n" +
@@ -3802,7 +3942,9 @@ const file_client_proto_rawDesc = "" +
 	" \x01(\tR\x04node\x12\x12\n" +
 	"\x04time\x18\v \x01(\x03R\x04time\x12\x12\n" +
 	"\x04flag\x18\f \x01(\x03R\x04flag\x12?\n" +
-	"\x04dict\x18\r \x01(\v2+.centrifugal.centrifuge.protocol.DictionaryR\x04dict\x1ai\n" +
+	"\x04dict\x18\r \x01(\v2+.centrifugal.centrifuge.protocol.DictionaryR\x04dict\x129\n" +
+	"\x03rsm\x18\x0e \x01(\v2'.centrifugal.centrifuge.protocol.ResumeR\x03rsm\x12\x18\n" +
+	"\aresumed\x18\x0f \x01(\bR\aresumed\x1ai\n" +
 	"\tSubsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12F\n" +
 	"\x05value\x18\x02 \x01(\v20.centrifugal.centrifuge.protocol.SubscribeResultR\x05value:\x028\x01\"&\n" +
@@ -3834,7 +3976,7 @@ const file_client_proto_rawDesc = "" +
 	"\x05phase\x18\x10 \x01(\x05R\x05phase\x12\x16\n" +
 	"\x06cursor\x18\x11 \x01(\tR\x06cursor\x12\x14\n" +
 	"\x05limit\x18\x12 \x01(\x05R\x05limit\x12\x10\n" +
-	"\x03asc\x18\x13 \x01(\bR\x03ascJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06\"\xbb\x04\n" +
+	"\x03asc\x18\x13 \x01(\bR\x03ascJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06\"\xd5\x04\n" +
 	"\x0fSubscribeResult\x12\x18\n" +
 	"\aexpires\x18\x01 \x01(\bR\aexpires\x12\x10\n" +
 	"\x03ttl\x18\x02 \x01(\rR\x03ttl\x12 \n" +
@@ -3855,7 +3997,13 @@ const file_client_proto_rawDesc = "" +
 	"\x05phase\x18\x10 \x01(\x05R\x05phase\x12\x16\n" +
 	"\x06cursor\x18\x11 \x01(\tR\x06cursor\x12B\n" +
 	"\x05state\x18\x12 \x03(\v2,.centrifugal.centrifuge.protocol.PublicationR\x05state\x12)\n" +
-	"\x10publish_debounce\x18\x13 \x01(\rR\x0fpublishDebounceJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06\"7\n" +
+	"\x10publish_debounce\x18\x13 \x01(\rR\x0fpublishDebounce\x12\x18\n" +
+	"\aresumed\x18\x14 \x01(\bR\aresumedJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06\"Q\n" +
+	"\x06Resume\x12\x16\n" +
+	"\x06ticket\x18\x01 \x01(\fR\x06ticket\x12\x1d\n" +
+	"\n" +
+	"ticket_b64\x18\x02 \x01(\tR\tticketB64\x12\x10\n" +
+	"\x03ttl\x18\x03 \x01(\rR\x03ttl\"7\n" +
 	"\tKeyedItem\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\"l\n" +
@@ -3940,7 +4088,7 @@ func file_client_proto_rawDescGZIP() []byte {
 	return file_client_proto_rawDescData
 }
 
-var file_client_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
+var file_client_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_client_proto_goTypes = []any{
 	(*Error)(nil),                // 0: centrifugal.centrifuge.protocol.Error
 	(*EmulationRequest)(nil),     // 1: centrifugal.centrifuge.protocol.EmulationRequest
@@ -3964,61 +4112,62 @@ var file_client_proto_goTypes = []any{
 	(*RefreshResult)(nil),        // 19: centrifugal.centrifuge.protocol.RefreshResult
 	(*SubscribeRequest)(nil),     // 20: centrifugal.centrifuge.protocol.SubscribeRequest
 	(*SubscribeResult)(nil),      // 21: centrifugal.centrifuge.protocol.SubscribeResult
-	(*KeyedItem)(nil),            // 22: centrifugal.centrifuge.protocol.KeyedItem
-	(*TrackBatch)(nil),           // 23: centrifugal.centrifuge.protocol.TrackBatch
-	(*SubRefreshRequest)(nil),    // 24: centrifugal.centrifuge.protocol.SubRefreshRequest
-	(*SubRefreshResult)(nil),     // 25: centrifugal.centrifuge.protocol.SubRefreshResult
-	(*UnsubscribeRequest)(nil),   // 26: centrifugal.centrifuge.protocol.UnsubscribeRequest
-	(*UnsubscribeResult)(nil),    // 27: centrifugal.centrifuge.protocol.UnsubscribeResult
-	(*PublishRequest)(nil),       // 28: centrifugal.centrifuge.protocol.PublishRequest
-	(*PublishResult)(nil),        // 29: centrifugal.centrifuge.protocol.PublishResult
-	(*PresenceRequest)(nil),      // 30: centrifugal.centrifuge.protocol.PresenceRequest
-	(*PresenceResult)(nil),       // 31: centrifugal.centrifuge.protocol.PresenceResult
-	(*PresenceStatsRequest)(nil), // 32: centrifugal.centrifuge.protocol.PresenceStatsRequest
-	(*PresenceStatsResult)(nil),  // 33: centrifugal.centrifuge.protocol.PresenceStatsResult
-	(*StreamPosition)(nil),       // 34: centrifugal.centrifuge.protocol.StreamPosition
-	(*HistoryRequest)(nil),       // 35: centrifugal.centrifuge.protocol.HistoryRequest
-	(*HistoryResult)(nil),        // 36: centrifugal.centrifuge.protocol.HistoryResult
-	(*PingRequest)(nil),          // 37: centrifugal.centrifuge.protocol.PingRequest
-	(*PingResult)(nil),           // 38: centrifugal.centrifuge.protocol.PingResult
-	(*RPCRequest)(nil),           // 39: centrifugal.centrifuge.protocol.RPCRequest
-	(*RPCResult)(nil),            // 40: centrifugal.centrifuge.protocol.RPCResult
-	(*SendRequest)(nil),          // 41: centrifugal.centrifuge.protocol.SendRequest
-	(*FilterNode)(nil),           // 42: centrifugal.centrifuge.protocol.FilterNode
-	nil,                          // 43: centrifugal.centrifuge.protocol.Publication.TagsEntry
-	nil,                          // 44: centrifugal.centrifuge.protocol.Publication.PrevTagsEntry
-	nil,                          // 45: centrifugal.centrifuge.protocol.Connect.SubsEntry
-	nil,                          // 46: centrifugal.centrifuge.protocol.ConnectRequest.SubsEntry
-	nil,                          // 47: centrifugal.centrifuge.protocol.ConnectRequest.HeadersEntry
-	nil,                          // 48: centrifugal.centrifuge.protocol.ConnectResult.SubsEntry
-	nil,                          // 49: centrifugal.centrifuge.protocol.PresenceResult.PresenceEntry
+	(*Resume)(nil),               // 22: centrifugal.centrifuge.protocol.Resume
+	(*KeyedItem)(nil),            // 23: centrifugal.centrifuge.protocol.KeyedItem
+	(*TrackBatch)(nil),           // 24: centrifugal.centrifuge.protocol.TrackBatch
+	(*SubRefreshRequest)(nil),    // 25: centrifugal.centrifuge.protocol.SubRefreshRequest
+	(*SubRefreshResult)(nil),     // 26: centrifugal.centrifuge.protocol.SubRefreshResult
+	(*UnsubscribeRequest)(nil),   // 27: centrifugal.centrifuge.protocol.UnsubscribeRequest
+	(*UnsubscribeResult)(nil),    // 28: centrifugal.centrifuge.protocol.UnsubscribeResult
+	(*PublishRequest)(nil),       // 29: centrifugal.centrifuge.protocol.PublishRequest
+	(*PublishResult)(nil),        // 30: centrifugal.centrifuge.protocol.PublishResult
+	(*PresenceRequest)(nil),      // 31: centrifugal.centrifuge.protocol.PresenceRequest
+	(*PresenceResult)(nil),       // 32: centrifugal.centrifuge.protocol.PresenceResult
+	(*PresenceStatsRequest)(nil), // 33: centrifugal.centrifuge.protocol.PresenceStatsRequest
+	(*PresenceStatsResult)(nil),  // 34: centrifugal.centrifuge.protocol.PresenceStatsResult
+	(*StreamPosition)(nil),       // 35: centrifugal.centrifuge.protocol.StreamPosition
+	(*HistoryRequest)(nil),       // 36: centrifugal.centrifuge.protocol.HistoryRequest
+	(*HistoryResult)(nil),        // 37: centrifugal.centrifuge.protocol.HistoryResult
+	(*PingRequest)(nil),          // 38: centrifugal.centrifuge.protocol.PingRequest
+	(*PingResult)(nil),           // 39: centrifugal.centrifuge.protocol.PingResult
+	(*RPCRequest)(nil),           // 40: centrifugal.centrifuge.protocol.RPCRequest
+	(*RPCResult)(nil),            // 41: centrifugal.centrifuge.protocol.RPCResult
+	(*SendRequest)(nil),          // 42: centrifugal.centrifuge.protocol.SendRequest
+	(*FilterNode)(nil),           // 43: centrifugal.centrifuge.protocol.FilterNode
+	nil,                          // 44: centrifugal.centrifuge.protocol.Publication.TagsEntry
+	nil,                          // 45: centrifugal.centrifuge.protocol.Publication.PrevTagsEntry
+	nil,                          // 46: centrifugal.centrifuge.protocol.Connect.SubsEntry
+	nil,                          // 47: centrifugal.centrifuge.protocol.ConnectRequest.SubsEntry
+	nil,                          // 48: centrifugal.centrifuge.protocol.ConnectRequest.HeadersEntry
+	nil,                          // 49: centrifugal.centrifuge.protocol.ConnectResult.SubsEntry
+	nil,                          // 50: centrifugal.centrifuge.protocol.PresenceResult.PresenceEntry
 }
 var file_client_proto_depIdxs = []int32{
 	16, // 0: centrifugal.centrifuge.protocol.Command.connect:type_name -> centrifugal.centrifuge.protocol.ConnectRequest
 	20, // 1: centrifugal.centrifuge.protocol.Command.subscribe:type_name -> centrifugal.centrifuge.protocol.SubscribeRequest
-	26, // 2: centrifugal.centrifuge.protocol.Command.unsubscribe:type_name -> centrifugal.centrifuge.protocol.UnsubscribeRequest
-	28, // 3: centrifugal.centrifuge.protocol.Command.publish:type_name -> centrifugal.centrifuge.protocol.PublishRequest
-	30, // 4: centrifugal.centrifuge.protocol.Command.presence:type_name -> centrifugal.centrifuge.protocol.PresenceRequest
-	32, // 5: centrifugal.centrifuge.protocol.Command.presence_stats:type_name -> centrifugal.centrifuge.protocol.PresenceStatsRequest
-	35, // 6: centrifugal.centrifuge.protocol.Command.history:type_name -> centrifugal.centrifuge.protocol.HistoryRequest
-	37, // 7: centrifugal.centrifuge.protocol.Command.ping:type_name -> centrifugal.centrifuge.protocol.PingRequest
-	41, // 8: centrifugal.centrifuge.protocol.Command.send:type_name -> centrifugal.centrifuge.protocol.SendRequest
-	39, // 9: centrifugal.centrifuge.protocol.Command.rpc:type_name -> centrifugal.centrifuge.protocol.RPCRequest
+	27, // 2: centrifugal.centrifuge.protocol.Command.unsubscribe:type_name -> centrifugal.centrifuge.protocol.UnsubscribeRequest
+	29, // 3: centrifugal.centrifuge.protocol.Command.publish:type_name -> centrifugal.centrifuge.protocol.PublishRequest
+	31, // 4: centrifugal.centrifuge.protocol.Command.presence:type_name -> centrifugal.centrifuge.protocol.PresenceRequest
+	33, // 5: centrifugal.centrifuge.protocol.Command.presence_stats:type_name -> centrifugal.centrifuge.protocol.PresenceStatsRequest
+	36, // 6: centrifugal.centrifuge.protocol.Command.history:type_name -> centrifugal.centrifuge.protocol.HistoryRequest
+	38, // 7: centrifugal.centrifuge.protocol.Command.ping:type_name -> centrifugal.centrifuge.protocol.PingRequest
+	42, // 8: centrifugal.centrifuge.protocol.Command.send:type_name -> centrifugal.centrifuge.protocol.SendRequest
+	40, // 9: centrifugal.centrifuge.protocol.Command.rpc:type_name -> centrifugal.centrifuge.protocol.RPCRequest
 	18, // 10: centrifugal.centrifuge.protocol.Command.refresh:type_name -> centrifugal.centrifuge.protocol.RefreshRequest
-	24, // 11: centrifugal.centrifuge.protocol.Command.sub_refresh:type_name -> centrifugal.centrifuge.protocol.SubRefreshRequest
+	25, // 11: centrifugal.centrifuge.protocol.Command.sub_refresh:type_name -> centrifugal.centrifuge.protocol.SubRefreshRequest
 	0,  // 12: centrifugal.centrifuge.protocol.Reply.error:type_name -> centrifugal.centrifuge.protocol.Error
 	4,  // 13: centrifugal.centrifuge.protocol.Reply.push:type_name -> centrifugal.centrifuge.protocol.Push
 	17, // 14: centrifugal.centrifuge.protocol.Reply.connect:type_name -> centrifugal.centrifuge.protocol.ConnectResult
 	21, // 15: centrifugal.centrifuge.protocol.Reply.subscribe:type_name -> centrifugal.centrifuge.protocol.SubscribeResult
-	27, // 16: centrifugal.centrifuge.protocol.Reply.unsubscribe:type_name -> centrifugal.centrifuge.protocol.UnsubscribeResult
-	29, // 17: centrifugal.centrifuge.protocol.Reply.publish:type_name -> centrifugal.centrifuge.protocol.PublishResult
-	31, // 18: centrifugal.centrifuge.protocol.Reply.presence:type_name -> centrifugal.centrifuge.protocol.PresenceResult
-	33, // 19: centrifugal.centrifuge.protocol.Reply.presence_stats:type_name -> centrifugal.centrifuge.protocol.PresenceStatsResult
-	36, // 20: centrifugal.centrifuge.protocol.Reply.history:type_name -> centrifugal.centrifuge.protocol.HistoryResult
-	38, // 21: centrifugal.centrifuge.protocol.Reply.ping:type_name -> centrifugal.centrifuge.protocol.PingResult
-	40, // 22: centrifugal.centrifuge.protocol.Reply.rpc:type_name -> centrifugal.centrifuge.protocol.RPCResult
+	28, // 16: centrifugal.centrifuge.protocol.Reply.unsubscribe:type_name -> centrifugal.centrifuge.protocol.UnsubscribeResult
+	30, // 17: centrifugal.centrifuge.protocol.Reply.publish:type_name -> centrifugal.centrifuge.protocol.PublishResult
+	32, // 18: centrifugal.centrifuge.protocol.Reply.presence:type_name -> centrifugal.centrifuge.protocol.PresenceResult
+	34, // 19: centrifugal.centrifuge.protocol.Reply.presence_stats:type_name -> centrifugal.centrifuge.protocol.PresenceStatsResult
+	37, // 20: centrifugal.centrifuge.protocol.Reply.history:type_name -> centrifugal.centrifuge.protocol.HistoryResult
+	39, // 21: centrifugal.centrifuge.protocol.Reply.ping:type_name -> centrifugal.centrifuge.protocol.PingResult
+	41, // 22: centrifugal.centrifuge.protocol.Reply.rpc:type_name -> centrifugal.centrifuge.protocol.RPCResult
 	19, // 23: centrifugal.centrifuge.protocol.Reply.refresh:type_name -> centrifugal.centrifuge.protocol.RefreshResult
-	25, // 24: centrifugal.centrifuge.protocol.Reply.sub_refresh:type_name -> centrifugal.centrifuge.protocol.SubRefreshResult
+	26, // 24: centrifugal.centrifuge.protocol.Reply.sub_refresh:type_name -> centrifugal.centrifuge.protocol.SubRefreshResult
 	7,  // 25: centrifugal.centrifuge.protocol.Push.pub:type_name -> centrifugal.centrifuge.protocol.Publication
 	8,  // 26: centrifugal.centrifuge.protocol.Push.join:type_name -> centrifugal.centrifuge.protocol.Join
 	9,  // 27: centrifugal.centrifuge.protocol.Push.leave:type_name -> centrifugal.centrifuge.protocol.Leave
@@ -4028,35 +4177,37 @@ var file_client_proto_depIdxs = []int32{
 	13, // 31: centrifugal.centrifuge.protocol.Push.connect:type_name -> centrifugal.centrifuge.protocol.Connect
 	14, // 32: centrifugal.centrifuge.protocol.Push.disconnect:type_name -> centrifugal.centrifuge.protocol.Disconnect
 	15, // 33: centrifugal.centrifuge.protocol.Push.refresh:type_name -> centrifugal.centrifuge.protocol.Refresh
-	6,  // 34: centrifugal.centrifuge.protocol.Publication.info:type_name -> centrifugal.centrifuge.protocol.ClientInfo
-	43, // 35: centrifugal.centrifuge.protocol.Publication.tags:type_name -> centrifugal.centrifuge.protocol.Publication.TagsEntry
-	44, // 36: centrifugal.centrifuge.protocol.Publication.prev_tags:type_name -> centrifugal.centrifuge.protocol.Publication.PrevTagsEntry
-	6,  // 37: centrifugal.centrifuge.protocol.Join.info:type_name -> centrifugal.centrifuge.protocol.ClientInfo
-	6,  // 38: centrifugal.centrifuge.protocol.Leave.info:type_name -> centrifugal.centrifuge.protocol.ClientInfo
-	45, // 39: centrifugal.centrifuge.protocol.Connect.subs:type_name -> centrifugal.centrifuge.protocol.Connect.SubsEntry
-	46, // 40: centrifugal.centrifuge.protocol.ConnectRequest.subs:type_name -> centrifugal.centrifuge.protocol.ConnectRequest.SubsEntry
-	47, // 41: centrifugal.centrifuge.protocol.ConnectRequest.headers:type_name -> centrifugal.centrifuge.protocol.ConnectRequest.HeadersEntry
-	48, // 42: centrifugal.centrifuge.protocol.ConnectResult.subs:type_name -> centrifugal.centrifuge.protocol.ConnectResult.SubsEntry
-	5,  // 43: centrifugal.centrifuge.protocol.ConnectResult.dict:type_name -> centrifugal.centrifuge.protocol.Dictionary
-	42, // 44: centrifugal.centrifuge.protocol.SubscribeRequest.tf:type_name -> centrifugal.centrifuge.protocol.FilterNode
-	7,  // 45: centrifugal.centrifuge.protocol.SubscribeResult.publications:type_name -> centrifugal.centrifuge.protocol.Publication
-	7,  // 46: centrifugal.centrifuge.protocol.SubscribeResult.state:type_name -> centrifugal.centrifuge.protocol.Publication
-	22, // 47: centrifugal.centrifuge.protocol.TrackBatch.items:type_name -> centrifugal.centrifuge.protocol.KeyedItem
-	23, // 48: centrifugal.centrifuge.protocol.SubRefreshRequest.track:type_name -> centrifugal.centrifuge.protocol.TrackBatch
-	7,  // 49: centrifugal.centrifuge.protocol.SubRefreshResult.items:type_name -> centrifugal.centrifuge.protocol.Publication
-	49, // 50: centrifugal.centrifuge.protocol.PresenceResult.presence:type_name -> centrifugal.centrifuge.protocol.PresenceResult.PresenceEntry
-	34, // 51: centrifugal.centrifuge.protocol.HistoryRequest.since:type_name -> centrifugal.centrifuge.protocol.StreamPosition
-	7,  // 52: centrifugal.centrifuge.protocol.HistoryResult.publications:type_name -> centrifugal.centrifuge.protocol.Publication
-	42, // 53: centrifugal.centrifuge.protocol.FilterNode.nodes:type_name -> centrifugal.centrifuge.protocol.FilterNode
-	21, // 54: centrifugal.centrifuge.protocol.Connect.SubsEntry.value:type_name -> centrifugal.centrifuge.protocol.SubscribeResult
-	20, // 55: centrifugal.centrifuge.protocol.ConnectRequest.SubsEntry.value:type_name -> centrifugal.centrifuge.protocol.SubscribeRequest
-	21, // 56: centrifugal.centrifuge.protocol.ConnectResult.SubsEntry.value:type_name -> centrifugal.centrifuge.protocol.SubscribeResult
-	6,  // 57: centrifugal.centrifuge.protocol.PresenceResult.PresenceEntry.value:type_name -> centrifugal.centrifuge.protocol.ClientInfo
-	58, // [58:58] is the sub-list for method output_type
-	58, // [58:58] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	22, // 34: centrifugal.centrifuge.protocol.Push.rsm:type_name -> centrifugal.centrifuge.protocol.Resume
+	6,  // 35: centrifugal.centrifuge.protocol.Publication.info:type_name -> centrifugal.centrifuge.protocol.ClientInfo
+	44, // 36: centrifugal.centrifuge.protocol.Publication.tags:type_name -> centrifugal.centrifuge.protocol.Publication.TagsEntry
+	45, // 37: centrifugal.centrifuge.protocol.Publication.prev_tags:type_name -> centrifugal.centrifuge.protocol.Publication.PrevTagsEntry
+	6,  // 38: centrifugal.centrifuge.protocol.Join.info:type_name -> centrifugal.centrifuge.protocol.ClientInfo
+	6,  // 39: centrifugal.centrifuge.protocol.Leave.info:type_name -> centrifugal.centrifuge.protocol.ClientInfo
+	46, // 40: centrifugal.centrifuge.protocol.Connect.subs:type_name -> centrifugal.centrifuge.protocol.Connect.SubsEntry
+	47, // 41: centrifugal.centrifuge.protocol.ConnectRequest.subs:type_name -> centrifugal.centrifuge.protocol.ConnectRequest.SubsEntry
+	48, // 42: centrifugal.centrifuge.protocol.ConnectRequest.headers:type_name -> centrifugal.centrifuge.protocol.ConnectRequest.HeadersEntry
+	49, // 43: centrifugal.centrifuge.protocol.ConnectResult.subs:type_name -> centrifugal.centrifuge.protocol.ConnectResult.SubsEntry
+	5,  // 44: centrifugal.centrifuge.protocol.ConnectResult.dict:type_name -> centrifugal.centrifuge.protocol.Dictionary
+	22, // 45: centrifugal.centrifuge.protocol.ConnectResult.rsm:type_name -> centrifugal.centrifuge.protocol.Resume
+	43, // 46: centrifugal.centrifuge.protocol.SubscribeRequest.tf:type_name -> centrifugal.centrifuge.protocol.FilterNode
+	7,  // 47: centrifugal.centrifuge.protocol.SubscribeResult.publications:type_name -> centrifugal.centrifuge.protocol.Publication
+	7,  // 48: centrifugal.centrifuge.protocol.SubscribeResult.state:type_name -> centrifugal.centrifuge.protocol.Publication
+	23, // 49: centrifugal.centrifuge.protocol.TrackBatch.items:type_name -> centrifugal.centrifuge.protocol.KeyedItem
+	24, // 50: centrifugal.centrifuge.protocol.SubRefreshRequest.track:type_name -> centrifugal.centrifuge.protocol.TrackBatch
+	7,  // 51: centrifugal.centrifuge.protocol.SubRefreshResult.items:type_name -> centrifugal.centrifuge.protocol.Publication
+	50, // 52: centrifugal.centrifuge.protocol.PresenceResult.presence:type_name -> centrifugal.centrifuge.protocol.PresenceResult.PresenceEntry
+	35, // 53: centrifugal.centrifuge.protocol.HistoryRequest.since:type_name -> centrifugal.centrifuge.protocol.StreamPosition
+	7,  // 54: centrifugal.centrifuge.protocol.HistoryResult.publications:type_name -> centrifugal.centrifuge.protocol.Publication
+	43, // 55: centrifugal.centrifuge.protocol.FilterNode.nodes:type_name -> centrifugal.centrifuge.protocol.FilterNode
+	21, // 56: centrifugal.centrifuge.protocol.Connect.SubsEntry.value:type_name -> centrifugal.centrifuge.protocol.SubscribeResult
+	20, // 57: centrifugal.centrifuge.protocol.ConnectRequest.SubsEntry.value:type_name -> centrifugal.centrifuge.protocol.SubscribeRequest
+	21, // 58: centrifugal.centrifuge.protocol.ConnectResult.SubsEntry.value:type_name -> centrifugal.centrifuge.protocol.SubscribeResult
+	6,  // 59: centrifugal.centrifuge.protocol.PresenceResult.PresenceEntry.value:type_name -> centrifugal.centrifuge.protocol.ClientInfo
+	60, // [60:60] is the sub-list for method output_type
+	60, // [60:60] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_client_proto_init() }
@@ -4070,7 +4221,7 @@ func file_client_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_client_proto_rawDesc), len(file_client_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   50,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

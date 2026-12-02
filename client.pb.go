@@ -1636,9 +1636,10 @@ type ConnectRequest struct {
 	// disagree, which is bounded and small.
 	Dict string `protobuf:"bytes,8,opt,name=dict,proto3" json:"dict,omitempty"`
 	// Resume ticket from a previous connection, see Resume. When the server
-	// accepts it, the connection is restored without re-authorization and token
-	// and data are not used; otherwise the connect proceeds as without it, so
-	// token and data must still be sent.
+	// accepts it, the connection continues the previous one: it keeps the
+	// previous connection's client ID, and depending on the server it may skip
+	// re-authorization (then token and data are not used). Otherwise the
+	// connect proceeds as without it, so token and data must always be sent.
 	//
 	// The ticket is opaque: the client sends back exactly what it was given, in
 	// the field it arrived in. rsm is set on Protobuf connections, rsm_b64 on
@@ -1803,7 +1804,9 @@ type ConnectResult struct {
 	// Resume ticket for the next connect, when the server issued one. A connect
 	// reply without it means the client must drop any ticket it holds.
 	Rsm *Resume `protobuf:"bytes,14,opt,name=rsm,proto3" json:"rsm,omitempty"`
-	// Set when the connection was restored from a resume ticket, informational.
+	// Set when the connection continued a previous one from a resume ticket
+	// (the same client ID), informational. Whether a subscription skipped
+	// re-authorization is reported in SubscribeResult.resumed.
 	Resumed       bool `protobuf:"varint,15,opt,name=resumed,proto3" json:"resumed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2499,9 +2502,10 @@ func (x *SubscribeResult) GetResumed() bool {
 	return false
 }
 
-// Resume carries a resume ticket: an opaque, encrypted proof of what the
-// server decided about a connection, which lets a reconnect skip
-// re-authorization. The client keeps it in memory only, never in storage.
+// Resume carries a resume ticket: an opaque, encrypted ticket the server
+// issues so that a reconnect can continue the connection - keep its client ID
+// and, depending on the server, skip re-authorization. The client keeps it in
+// memory only, never in storage.
 type Resume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The ticket. ticket is set on Protobuf connections, ticket_b64 (standard

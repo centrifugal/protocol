@@ -1155,6 +1155,10 @@ func (m *Push) AppendJSON(b []byte) []byte {
 		b = append(b, ",\"refresh\":"...)
 		b = m.Refresh.AppendJSON(b)
 	}
+	if m.Rsm != nil {
+		b = append(b, ",\"rsm\":"...)
+		b = m.Rsm.AppendJSON(b)
+	}
 	if len(b) == s {
 		return append(b, '{', '}')
 	}
@@ -1232,6 +1236,11 @@ func (m *Push) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 10
 				i = cfjson.SkipSpace(b, i+10)
 			}
+		case 11:
+			if len(b)-i >= 6 && string(b[i:i+6]) == "\"rsm\":" {
+				id = 11
+				i = cfjson.SkipSpace(b, i+6)
+			}
 		}
 		if id < 0 {
 			var key []byte
@@ -1262,6 +1271,8 @@ func (m *Push) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 9
 			case "refresh":
 				id = 10
+			case "rsm":
+				id = 11
 			}
 		}
 		switch id {
@@ -1414,6 +1425,21 @@ func (m *Push) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				i = m.Refresh.DecodeJSON(b, i, f)
 			}
 			next = 11
+		case 11:
+			if seen0&0x800 != 0 {
+				return ^i
+			}
+			seen0 |= 0x800
+			if cfjson.IsNull(b, i) {
+				m.Rsm = nil
+				i += 4
+			} else {
+				if m.Rsm == nil {
+					m.Rsm = new(Resume)
+				}
+				i = m.Rsm.DecodeJSON(b, i, f)
+			}
+			next = 12
 		default:
 			i = cfjson.Skip(b, i, f)
 		}
@@ -1465,6 +1491,11 @@ func (m *Push) validRaw() bool {
 	}
 	if m.Connect != nil {
 		if !m.Connect.validRaw() {
+			return false
+		}
+	}
+	if m.Rsm != nil {
+		if !m.Rsm.validRaw() {
 			return false
 		}
 	}
@@ -3274,6 +3305,14 @@ func (m *ConnectRequest) AppendJSON(b []byte) []byte {
 		b = append(b, ",\"dict\":"...)
 		b = cfjson.AppendString(b, m.Dict)
 	}
+	if len(m.Rsm) != 0 {
+		b = append(b, ",\"rsm\":"...)
+		b = cfjson.AppendRaw(b, m.Rsm)
+	}
+	if m.RsmB64 != "" {
+		b = append(b, ",\"rsm_b64\":"...)
+		b = cfjson.AppendString(b, m.RsmB64)
+	}
 	if len(b) == s {
 		return append(b, '{', '}')
 	}
@@ -3341,6 +3380,16 @@ func (m *ConnectRequest) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 8
 				i = cfjson.SkipSpace(b, i+7)
 			}
+		case 9:
+			if len(b)-i >= 6 && string(b[i:i+6]) == "\"rsm\":" {
+				id = 9
+				i = cfjson.SkipSpace(b, i+6)
+			}
+		case 10:
+			if len(b)-i >= 10 && string(b[i:i+10]) == "\"rsm_b64\":" {
+				id = 10
+				i = cfjson.SkipSpace(b, i+10)
+			}
 		}
 		if id < 0 {
 			var key []byte
@@ -3367,6 +3416,10 @@ func (m *ConnectRequest) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 7
 			case "dict":
 				id = 8
+			case "rsm":
+				id = 9
+			case "rsm_b64":
+				id = 10
 			}
 		}
 		switch id {
@@ -3526,6 +3579,20 @@ func (m *ConnectRequest) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 			seen0 |= 0x100
 			i = cfjson.String(b, i, f, &m.Dict)
 			next = 9
+		case 9:
+			if seen0&0x200 != 0 {
+				return ^i
+			}
+			seen0 |= 0x200
+			i = cfjson.Raw(b, i, f, (*[]byte)(&m.Rsm))
+			next = 10
+		case 10:
+			if seen0&0x400 != 0 {
+				return ^i
+			}
+			seen0 |= 0x400
+			i = cfjson.String(b, i, f, &m.RsmB64)
+			next = 11
 		default:
 			i = cfjson.Skip(b, i, f)
 		}
@@ -3559,6 +3626,9 @@ func (m *ConnectRequest) validRaw() bool {
 				return false
 			}
 		}
+	}
+	if !cfjson.ValidRaw(m.Rsm) {
+		return false
 	}
 	return true
 }
@@ -3627,6 +3697,13 @@ func (m *ConnectResult) AppendJSON(b []byte) []byte {
 	if m.Dict != nil {
 		b = append(b, ",\"dict\":"...)
 		b = m.Dict.AppendJSON(b)
+	}
+	if m.Rsm != nil {
+		b = append(b, ",\"rsm\":"...)
+		b = m.Rsm.AppendJSON(b)
+	}
+	if m.Resumed {
+		b = append(b, ",\"resumed\":true"...)
 	}
 	if len(b) == s {
 		return append(b, '{', '}')
@@ -3715,6 +3792,16 @@ func (m *ConnectResult) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 12
 				i = cfjson.SkipSpace(b, i+7)
 			}
+		case 13:
+			if len(b)-i >= 6 && string(b[i:i+6]) == "\"rsm\":" {
+				id = 13
+				i = cfjson.SkipSpace(b, i+6)
+			}
+		case 14:
+			if len(b)-i >= 10 && string(b[i:i+10]) == "\"resumed\":" {
+				id = 14
+				i = cfjson.SkipSpace(b, i+10)
+			}
 		}
 		if id < 0 {
 			var key []byte
@@ -3749,6 +3836,10 @@ func (m *ConnectResult) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 11
 			case "dict":
 				id = 12
+			case "rsm":
+				id = 13
+			case "resumed":
+				id = 14
 			}
 		}
 		switch id {
@@ -3900,6 +3991,28 @@ func (m *ConnectResult) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				i = m.Dict.DecodeJSON(b, i, f)
 			}
 			next = 13
+		case 13:
+			if seen0&0x2000 != 0 {
+				return ^i
+			}
+			seen0 |= 0x2000
+			if cfjson.IsNull(b, i) {
+				m.Rsm = nil
+				i += 4
+			} else {
+				if m.Rsm == nil {
+					m.Rsm = new(Resume)
+				}
+				i = m.Rsm.DecodeJSON(b, i, f)
+			}
+			next = 14
+		case 14:
+			if seen0&0x4000 != 0 {
+				return ^i
+			}
+			seen0 |= 0x4000
+			i = cfjson.Bool(b, i, &m.Resumed)
+			next = 15
 		default:
 			i = cfjson.Skip(b, i, f)
 		}
@@ -3936,6 +4049,11 @@ func (m *ConnectResult) validRaw() bool {
 	}
 	if m.Dict != nil {
 		if !m.Dict.validRaw() {
+			return false
+		}
+	}
+	if m.Rsm != nil {
+		if !m.Rsm.validRaw() {
 			return false
 		}
 	}
@@ -4603,6 +4721,9 @@ func (m *SubscribeResult) AppendJSON(b []byte) []byte {
 		b = append(b, ",\"publish_debounce\":"...)
 		b = cfjson.AppendUint(b, uint64(m.PublishDebounce))
 	}
+	if m.Resumed {
+		b = append(b, ",\"resumed\":true"...)
+	}
 	if len(b) == s {
 		return append(b, '{', '}')
 	}
@@ -4710,6 +4831,11 @@ func (m *SubscribeResult) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 16
 				i = cfjson.SkipSpace(b, i+19)
 			}
+		case 17:
+			if len(b)-i >= 10 && string(b[i:i+10]) == "\"resumed\":" {
+				id = 17
+				i = cfjson.SkipSpace(b, i+10)
+			}
 		}
 		if id < 0 {
 			var key []byte
@@ -4752,6 +4878,8 @@ func (m *SubscribeResult) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 15
 			case "publish_debounce":
 				id = 16
+			case "resumed":
+				id = 17
 			}
 		}
 		switch id {
@@ -4970,6 +5098,13 @@ func (m *SubscribeResult) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 			seen0 |= 0x10000
 			i = cfjson.Uint(b, i, &m.PublishDebounce)
 			next = 17
+		case 17:
+			if seen0&0x20000 != 0 {
+				return ^i
+			}
+			seen0 |= 0x20000
+			i = cfjson.Bool(b, i, &m.Resumed)
+			next = 18
 		default:
 			i = cfjson.Skip(b, i, f)
 		}
@@ -5010,6 +5145,126 @@ func (m *SubscribeResult) validRaw() bool {
 				return false
 			}
 		}
+	}
+	return true
+}
+
+// AppendJSON appends the JSON encoding of m to b.
+func (m *Resume) AppendJSON(b []byte) []byte {
+	s := len(b)
+	if len(m.Ticket) != 0 {
+		b = append(b, ",\"ticket\":"...)
+		b = cfjson.AppendRaw(b, m.Ticket)
+	}
+	if m.TicketB64 != "" {
+		b = append(b, ",\"ticket_b64\":"...)
+		b = cfjson.AppendString(b, m.TicketB64)
+	}
+	if m.Ttl != 0 {
+		b = append(b, ",\"ttl\":"...)
+		b = cfjson.AppendUint(b, uint64(m.Ttl))
+	}
+	if len(b) == s {
+		return append(b, '{', '}')
+	}
+	b[s] = '{'
+	return append(b, '}')
+}
+
+// DecodeJSON decodes the JSON value at b[i] into m and returns the index after the
+// value, or a negative number on error, see cfjson.Error.
+func (m *Resume) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
+	if i >= len(b) || b[i] != '{' {
+		return cfjson.Null(b, i)
+	}
+	i = cfjson.SkipSpace(b, i+1)
+	if i < len(b) && b[i] == '}' {
+		return i + 1
+	}
+	var seen0 uint64
+	next := 0
+	for {
+		id := -1
+		switch next {
+		case 0:
+			if len(b)-i >= 9 && string(b[i:i+9]) == "\"ticket\":" {
+				id = 0
+				i = cfjson.SkipSpace(b, i+9)
+			}
+		case 1:
+			if len(b)-i >= 13 && string(b[i:i+13]) == "\"ticket_b64\":" {
+				id = 1
+				i = cfjson.SkipSpace(b, i+13)
+			}
+		case 2:
+			if len(b)-i >= 6 && string(b[i:i+6]) == "\"ttl\":" {
+				id = 2
+				i = cfjson.SkipSpace(b, i+6)
+			}
+		}
+		if id < 0 {
+			var key []byte
+			key, i = cfjson.Key(b, i, f)
+			if i < 0 {
+				return i
+			}
+			switch string(key) {
+			case "ticket":
+				id = 0
+			case "ticket_b64":
+				id = 1
+			case "ttl":
+				id = 2
+			}
+		}
+		switch id {
+		case 0:
+			if seen0&0x1 != 0 {
+				return ^i
+			}
+			seen0 |= 0x1
+			i = cfjson.Raw(b, i, f, (*[]byte)(&m.Ticket))
+			next = 1
+		case 1:
+			if seen0&0x2 != 0 {
+				return ^i
+			}
+			seen0 |= 0x2
+			i = cfjson.String(b, i, f, &m.TicketB64)
+			next = 2
+		case 2:
+			if seen0&0x4 != 0 {
+				return ^i
+			}
+			seen0 |= 0x4
+			i = cfjson.Uint(b, i, &m.Ttl)
+			next = 3
+		default:
+			i = cfjson.Skip(b, i, f)
+		}
+		if i < 0 {
+			return i
+		}
+		i = cfjson.SkipSpace(b, i)
+		if i >= len(b) {
+			return ^i
+		}
+		switch b[i] {
+		case ',':
+			i = cfjson.SkipSpace(b, i+1)
+		case '}':
+			return i + 1
+		default:
+			return ^i
+		}
+	}
+}
+
+// validRaw reports whether the raw JSON values in m are valid JSON, which is
+// what it takes for m to encode to valid JSON.
+func (m *Resume) validRaw() bool {
+	if !cfjson.ValidRaw(m.Ticket) {
+		return false
 	}
 	return true
 }

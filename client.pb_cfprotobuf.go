@@ -1333,6 +1333,9 @@ func (m *Push) SizeCF() (n int) {
 	if m.Refresh != nil {
 		n += 1 + cfprotobuf.SizeOfMessage(m.Refresh.SizeCF())
 	}
+	if m.Rsm != nil {
+		n += 1 + cfprotobuf.SizeOfMessage(m.Rsm.SizeCF())
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -1366,6 +1369,18 @@ func (m *Push) MarshalToSizedBufferCF(b []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(b[i:], m.unknownFields)
+	}
+	if m.Rsm != nil {
+		{
+			size, err := m.Rsm.MarshalToSizedBufferCF(b[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = cfprotobuf.PutLen(b, i, size)
+		}
+		i--
+		b[i] = 0x6a
 	}
 	if m.Refresh != nil {
 		{
@@ -1693,6 +1708,24 @@ func (m *Push) unmarshalCF(b []byte, depth int) error {
 					m.Refresh = new(Refresh)
 				}
 				if err := m.Refresh.unmarshalCF(b[from:to], depth); err != nil {
+					return err
+				}
+				i = to
+				continue
+			}
+		case 13: // Rsm
+			if tag&7 == 2 {
+				from := i + 1
+				var to int
+				if i < len(b) && b[i] < 0x80 && int(b[i]) <= len(b)-from {
+					to = from + int(b[i])
+				} else if from, to = cfprotobuf.Length(b, i); from < 0 {
+					return cfprotobuf.Error(from)
+				}
+				if m.Rsm == nil {
+					m.Rsm = new(Resume)
+				}
+				if err := m.Rsm.unmarshalCF(b[from:to], depth); err != nil {
 					return err
 				}
 				i = to
@@ -3866,6 +3899,12 @@ func (m *ConnectRequest) SizeCF() (n int) {
 	if m.Profile != "" {
 		n += 1 + len(m.Profile) + cfprotobuf.SizeOfLen(len(m.Profile))
 	}
+	if len(m.Rsm) > 0 {
+		n += 1 + len(m.Rsm) + cfprotobuf.SizeOfLen(len(m.Rsm))
+	}
+	if m.RsmB64 != "" {
+		n += 1 + len(m.RsmB64) + cfprotobuf.SizeOfLen(len(m.RsmB64))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -3899,6 +3938,20 @@ func (m *ConnectRequest) MarshalToSizedBufferCF(b []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(b[i:], m.unknownFields)
+	}
+	if m.RsmB64 != "" {
+		i -= len(m.RsmB64)
+		copy(b[i:], m.RsmB64)
+		i = cfprotobuf.PutLen(b, i, len(m.RsmB64))
+		i--
+		b[i] = 0x5a
+	}
+	if len(m.Rsm) > 0 {
+		i -= len(m.Rsm)
+		copy(b[i:], m.Rsm)
+		i = cfprotobuf.PutLen(b, i, len(m.Rsm))
+		i--
+		b[i] = 0x52
 	}
 	if m.Profile != "" {
 		i -= len(m.Profile)
@@ -4249,6 +4302,39 @@ func (m *ConnectRequest) unmarshalCF(b []byte, depth int) error {
 				i = to
 				continue
 			}
+		case 10: // Rsm
+			if tag&7 == 2 {
+				from := i + 1
+				var to int
+				if i < len(b) && b[i] < 0x80 && int(b[i]) <= len(b)-from {
+					to = from + int(b[i])
+				} else if from, to = cfprotobuf.Length(b, i); from < 0 {
+					return cfprotobuf.Error(from)
+				}
+				m.Rsm = append(m.Rsm[:0], b[from:to]...)
+				if m.Rsm == nil {
+					m.Rsm = Raw{}
+				}
+				i = to
+				continue
+			}
+		case 11: // RsmB64
+			if tag&7 == 2 {
+				from := i + 1
+				var to int
+				if i < len(b) && b[i] < 0x80 && int(b[i]) <= len(b)-from {
+					to = from + int(b[i])
+				} else if from, to = cfprotobuf.Length(b, i); from < 0 {
+					return cfprotobuf.Error(from)
+				}
+				s := b[from:to]
+				if !cfprotobuf.ShortASCII(s) && !cfprotobuf.ValidString(s) {
+					return cfprotobuf.ErrInvalidUTF8
+				}
+				m.RsmB64 = string(s)
+				i = to
+				continue
+			}
 		}
 		next = cfprotobuf.Skip(b, i, tag)
 		if next < 0 {
@@ -4306,6 +4392,12 @@ func (m *ConnectResult) SizeCF() (n int) {
 	if m.Dict != nil {
 		n += 1 + cfprotobuf.SizeOfMessage(m.Dict.SizeCF())
 	}
+	if m.Rsm != nil {
+		n += 1 + cfprotobuf.SizeOfMessage(m.Rsm.SizeCF())
+	}
+	if m.Resumed {
+		n += 1 + 1
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -4339,6 +4431,24 @@ func (m *ConnectResult) MarshalToSizedBufferCF(b []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(b[i:], m.unknownFields)
+	}
+	if m.Resumed {
+		i--
+		b[i] = 1
+		i--
+		b[i] = 0x78
+	}
+	if m.Rsm != nil {
+		{
+			size, err := m.Rsm.MarshalToSizedBufferCF(b[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = cfprotobuf.PutLen(b, i, size)
+		}
+		i--
+		b[i] = 0x72
 	}
 	if m.Dict != nil {
 		{
@@ -4697,6 +4807,36 @@ func (m *ConnectResult) unmarshalCF(b []byte, depth int) error {
 					return err
 				}
 				i = to
+				continue
+			}
+		case 14: // Rsm
+			if tag&7 == 2 {
+				from := i + 1
+				var to int
+				if i < len(b) && b[i] < 0x80 && int(b[i]) <= len(b)-from {
+					to = from + int(b[i])
+				} else if from, to = cfprotobuf.Length(b, i); from < 0 {
+					return cfprotobuf.Error(from)
+				}
+				if m.Rsm == nil {
+					m.Rsm = new(Resume)
+				}
+				if err := m.Rsm.unmarshalCF(b[from:to], depth); err != nil {
+					return err
+				}
+				i = to
+				continue
+			}
+		case 15: // Resumed
+			if tag&7 == 0 {
+				var v uint64
+				if i < len(b) && b[i] < 0x80 {
+					v, next = uint64(b[i]), i+1
+				} else if v, next = cfprotobuf.Varint(b, i); next < 0 {
+					return cfprotobuf.Error(next)
+				}
+				m.Resumed = v != 0
+				i = next
 				continue
 			}
 		}
@@ -5498,6 +5638,9 @@ func (m *SubscribeResult) SizeCF() (n int) {
 	if m.PublishDebounce != 0 {
 		n += 2 + cfprotobuf.SizeOfInt(m.PublishDebounce)
 	}
+	if m.Resumed {
+		n += 2 + 1
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -5531,6 +5674,14 @@ func (m *SubscribeResult) MarshalToSizedBufferCF(b []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(b[i:], m.unknownFields)
+	}
+	if m.Resumed {
+		i--
+		b[i] = 1
+		i--
+		b[i] = 0x1
+		i--
+		b[i] = 0xa0
 	}
 	if m.PublishDebounce != 0 {
 		i = cfprotobuf.PutInt(b, i, m.PublishDebounce)
@@ -5896,6 +6047,160 @@ func (m *SubscribeResult) unmarshalCF(b []byte, depth int) error {
 					return cfprotobuf.Error(next)
 				}
 				m.PublishDebounce = cfprotobuf.Int[uint32](v)
+				i = next
+				continue
+			}
+		case 20: // Resumed
+			if tag&7 == 0 {
+				var v uint64
+				if i < len(b) && b[i] < 0x80 {
+					v, next = uint64(b[i]), i+1
+				} else if v, next = cfprotobuf.Varint(b, i); next < 0 {
+					return cfprotobuf.Error(next)
+				}
+				m.Resumed = v != 0
+				i = next
+				continue
+			}
+		}
+		next = cfprotobuf.Skip(b, i, tag)
+		if next < 0 {
+			return cfprotobuf.Error(next)
+		}
+		i = next
+	}
+	return nil
+}
+
+// SizeCF returns the size of the Protobuf encoding of m.
+func (m *Resume) SizeCF() (n int) {
+	if m == nil {
+		return 0
+	}
+	if len(m.Ticket) > 0 {
+		n += 1 + len(m.Ticket) + cfprotobuf.SizeOfLen(len(m.Ticket))
+	}
+	if m.TicketB64 != "" {
+		n += 1 + len(m.TicketB64) + cfprotobuf.SizeOfLen(len(m.TicketB64))
+	}
+	if m.Ttl != 0 {
+		n += 1 + cfprotobuf.SizeOfInt(m.Ttl)
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+// MarshalCF returns the Protobuf encoding of m.
+func (m *Resume) MarshalCF() ([]byte, error) {
+	if m == nil {
+		return nil, nil
+	}
+	b := make([]byte, m.SizeCF())
+	n, err := m.MarshalToSizedBufferCF(b)
+	if err != nil {
+		return nil, err
+	}
+	return b[:n], nil
+}
+
+// MarshalToCF writes the Protobuf encoding of m to the beginning of b, which must
+// have room for SizeCF bytes, and returns the number of bytes written.
+func (m *Resume) MarshalToCF(b []byte) (int, error) {
+	return m.MarshalToSizedBufferCF(b[:m.SizeCF()])
+}
+
+// MarshalToSizedBufferCF writes the Protobuf encoding of m to the end of b, which
+// must have room for SizeCF bytes, and returns the number of bytes written.
+func (m *Resume) MarshalToSizedBufferCF(b []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(b)
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(b[i:], m.unknownFields)
+	}
+	if m.Ttl != 0 {
+		i = cfprotobuf.PutInt(b, i, m.Ttl)
+		i--
+		b[i] = 0x18
+	}
+	if m.TicketB64 != "" {
+		i -= len(m.TicketB64)
+		copy(b[i:], m.TicketB64)
+		i = cfprotobuf.PutLen(b, i, len(m.TicketB64))
+		i--
+		b[i] = 0x12
+	}
+	if len(m.Ticket) > 0 {
+		i -= len(m.Ticket)
+		copy(b[i:], m.Ticket)
+		i = cfprotobuf.PutLen(b, i, len(m.Ticket))
+		i--
+		b[i] = 0xa
+	}
+	return len(b) - i, nil
+}
+
+// UnmarshalCF decodes the Protobuf encoding of a message from b into m. Fields
+// which are not in b are left as they are. Everything decoded is copied out of
+// b, which may be reused afterwards.
+func (m *Resume) UnmarshalCF(b []byte) error {
+	return m.unmarshalCF(b, 0)
+}
+
+func (m *Resume) unmarshalCF(b []byte, depth int) error {
+	for i := 0; i < len(b); {
+		tag, next := uint64(b[i]), i+1
+		if tag >= 0x80 {
+			if tag, next = cfprotobuf.Varint(b, i); next < 0 {
+				return cfprotobuf.Error(next)
+			}
+		}
+		i = next
+		switch tag >> 3 {
+		case 1: // Ticket
+			if tag&7 == 2 {
+				from := i + 1
+				var to int
+				if i < len(b) && b[i] < 0x80 && int(b[i]) <= len(b)-from {
+					to = from + int(b[i])
+				} else if from, to = cfprotobuf.Length(b, i); from < 0 {
+					return cfprotobuf.Error(from)
+				}
+				m.Ticket = append(m.Ticket[:0], b[from:to]...)
+				if m.Ticket == nil {
+					m.Ticket = Raw{}
+				}
+				i = to
+				continue
+			}
+		case 2: // TicketB64
+			if tag&7 == 2 {
+				from := i + 1
+				var to int
+				if i < len(b) && b[i] < 0x80 && int(b[i]) <= len(b)-from {
+					to = from + int(b[i])
+				} else if from, to = cfprotobuf.Length(b, i); from < 0 {
+					return cfprotobuf.Error(from)
+				}
+				s := b[from:to]
+				if !cfprotobuf.ShortASCII(s) && !cfprotobuf.ValidString(s) {
+					return cfprotobuf.ErrInvalidUTF8
+				}
+				m.TicketB64 = string(s)
+				i = to
+				continue
+			}
+		case 3: // Ttl
+			if tag&7 == 0 {
+				var v uint64
+				if i < len(b) && b[i] < 0x80 {
+					v, next = uint64(b[i]), i+1
+				} else if v, next = cfprotobuf.Varint(b, i); next < 0 {
+					return cfprotobuf.Error(next)
+				}
+				m.Ttl = cfprotobuf.Int[uint32](v)
 				i = next
 				continue
 			}

@@ -248,6 +248,7 @@ var messageTypes = map[string]func() message{
 	"Reply":                func() message { return new(Reply) },
 	"Push":                 func() message { return new(Push) },
 	"Dictionary":           func() message { return new(Dictionary) },
+	"Resume":               func() message { return new(Resume) },
 	"ClientInfo":           func() message { return new(ClientInfo) },
 	"Publication":          func() message { return new(Publication) },
 	"Join":                 func() message { return new(Join) },

@@ -292,6 +292,14 @@ message Publication {
   // Version of the item, used by shared poll subscriptions to only deliver
   // data newer than the client already has.
   uint64 version = 16;
+  // Tags of the entry this map publication replaces, see tags_changed. Used
+  // between server nodes, never sent to clients.
+  map<string, string> prev_tags = 17;
+  // Set when this map publication replaces an entry with other tags, prev_tags
+  // (empty if the entry had none). A subscriber whose tags filter matches only
+  // the previous tags gets a removal of the key instead of the publication.
+  // Used between server nodes, never sent to clients.
+  bool tags_changed = 18;
 }
 
 // Join is sent when a client subscribes to a channel.

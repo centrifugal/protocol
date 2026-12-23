@@ -1784,6 +1784,21 @@ func (m *Publication) AppendJSON(b []byte) []byte {
 		b = append(b, ",\"version\":"...)
 		b = cfjson.AppendUint(b, m.Version)
 	}
+	if len(m.PrevTags) != 0 {
+		b = append(b, ",\"prev_tags\":"...)
+		s4 := len(b)
+		for k5, e6 := range m.PrevTags {
+			b = append(b, ',')
+			b = cfjson.AppendString(b, k5)
+			b = append(b, ':')
+			b = cfjson.AppendString(b, e6)
+		}
+		b[s4] = '{'
+		b = append(b, '}')
+	}
+	if m.TagsChanged {
+		b = append(b, ",\"tags_changed\":true"...)
+	}
 	if len(b) == s {
 		return append(b, '{', '}')
 	}
@@ -1871,6 +1886,16 @@ func (m *Publication) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 12
 				i = cfjson.SkipSpace(b, i+10)
 			}
+		case 13:
+			if len(b)-i >= 12 && string(b[i:i+12]) == "\"prev_tags\":" {
+				id = 13
+				i = cfjson.SkipSpace(b, i+12)
+			}
+		case 14:
+			if len(b)-i >= 15 && string(b[i:i+15]) == "\"tags_changed\":" {
+				id = 14
+				i = cfjson.SkipSpace(b, i+15)
+			}
 		}
 		if id < 0 {
 			var key []byte
@@ -1905,6 +1930,10 @@ func (m *Publication) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 				id = 11
 			case "version":
 				id = 12
+			case "prev_tags":
+				id = 13
+			case "tags_changed":
+				id = 14
 			}
 		}
 		switch id {
@@ -2051,6 +2080,64 @@ func (m *Publication) DecodeJSON(b []byte, i int, f cfjson.Flags) int {
 			seen0 |= 0x1000
 			i = cfjson.Uint(b, i, &m.Version)
 			next = 13
+		case 13:
+			if seen0&0x2000 != 0 {
+				return ^i
+			}
+			seen0 |= 0x2000
+			if cfjson.IsNull(b, i) {
+				m.PrevTags = nil
+				i += 4
+			} else {
+				if i >= len(b) || b[i] != '{' {
+					return ^i
+				}
+				m.PrevTags = make(map[string]string)
+				i = cfjson.SkipSpace(b, i+1)
+				if i < len(b) && b[i] == '}' {
+					i++
+				} else {
+					n6 := 0
+					for {
+						var k4 string
+						i = cfjson.MapKey(b, i, f, &k4)
+						if i < 0 {
+							return i
+						}
+						var e5 string
+						i = cfjson.String(b, i, f, &e5)
+						if i < 0 {
+							return i
+						}
+						m.PrevTags[k4] = e5
+						n6++
+						if len(m.PrevTags) != n6 {
+							return ^i
+						}
+						i = cfjson.SkipSpace(b, i)
+						if i >= len(b) {
+							return ^i
+						}
+						if b[i] == ',' {
+							i = cfjson.SkipSpace(b, i+1)
+							continue
+						}
+						if b[i] != '}' {
+							return ^i
+						}
+						i++
+						break
+					}
+				}
+			}
+			next = 14
+		case 14:
+			if seen0&0x4000 != 0 {
+				return ^i
+			}
+			seen0 |= 0x4000
+			i = cfjson.Bool(b, i, &m.TagsChanged)
+			next = 15
 		default:
 			i = cfjson.Skip(b, i, f)
 		}

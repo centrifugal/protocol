@@ -177,24 +177,45 @@ var htmlSafe = func() (t [utf8.RuneSelf]bool) {
 
 // AppendRaw appends an already encoded JSON value to b.
 //
-// A value with nothing in it is written as null. Raw newlines are dropped: generated code
-// is used for protocols which delimit messages with '\n', and in valid JSON a
-// raw newline may only be insignificant whitespace.
+// A value with nothing in it is written as null. Raw newlines and carriage
+// returns are dropped: generated code is used for protocols which delimit
+// messages with '\n', and for Server-Sent Events, where a '\r' ends a line too.
+// In valid JSON both may only be insignificant whitespace.
 func AppendRaw(b, raw []byte) []byte {
 	start := len(b)
-	for len(raw) > 0 {
-		n := bytes.IndexByte(raw, '\n')
-		if n < 0 {
-			return append(b, raw...)
-		}
-		b = append(b, raw[:n]...)
-		raw = raw[n+1:]
-	}
+	b = appendWithoutLineBreaks(b, raw)
 	if len(b) == start {
-		// Nothing but newlines, or nothing at all.
+		// Nothing but line breaks, or nothing at all.
 		return append(b, "null"...)
 	}
 	return b
+}
+
+// appendWithoutLineBreaks appends data to b without '\n' and '\r' in it.
+func appendWithoutLineBreaks(b, data []byte) []byte {
+	start := len(b)
+	for {
+		n := bytes.IndexByte(data, '\n')
+		if n < 0 {
+			b = append(b, data...)
+			break
+		}
+		b = append(b, data[:n]...)
+		data = data[n+1:]
+	}
+	// Carriage returns are rare, so they are removed from what was written.
+	n := bytes.IndexByte(b[start:], '\r')
+	if n < 0 {
+		return b
+	}
+	w := start + n
+	for _, c := range b[w:] {
+		if c != '\r' {
+			b[w] = c
+			w++
+		}
+	}
+	return b[:w]
 }
 
 // ValidRaw reports whether AppendRaw writes a JSON value for raw: raw is one
@@ -210,7 +231,8 @@ func ValidRaw(raw []byte) bool {
 	if len(raw) == 0 || Valid(raw) {
 		return true
 	}
-	// Nothing but newlines, which AppendRaw drops.
+	// Nothing but newlines, which AppendRaw drops. It drops carriage returns
+	// too, but a value of whitespace with them is refused, as one of spaces is.
 	for _, c := range raw {
 		if c != '\n' {
 			return false

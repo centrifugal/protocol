@@ -144,8 +144,9 @@ the output is byte for byte the same:
   is `[]`, an empty map is `{}`, an empty raw value is `null`;
 - strings are escaped like `encoding/json` does with HTML escaping on: `<`,
   `>`, `&`, U+2028 and U+2029 are escaped, invalid UTF-8 becomes `\ufffd`;
-- raw newlines are dropped from raw values, since the protocols this was made
-  for delimit messages with `\n`;
+- raw newlines and carriage returns are dropped from raw values, since the
+  protocols this was made for delimit messages with `\n`, and both end a line
+  in Server-Sent Events;
 - floats use the shortest representation which round-trips (`'g'` format);
 - map keys are written in iteration order, that is in random order.
 
@@ -159,8 +160,8 @@ are deliberate:
 - a nil slice or map is `null`, as in v1 (v2 writes `[]` and `{}`);
 - HTML characters are escaped, as in v1 (v2 does not escape them);
 - NaN and infinite floats are `null` (`encoding/json` returns an error);
-- what a `MarshalJSON` method returns is written as it is, newlines dropped:
-  it is not compacted and its strings are not HTML-escaped;
+- what a `MarshalJSON` method returns is written as it is, newlines and
+  carriage returns dropped: it is not compacted and its strings are not HTML-escaped;
 - a `MarshalJSON` which fails, or returns something which is not valid
   JSON, is reported as `encoding/json` reports it: `cfjson.Marshal(v)`
   returns a `*cfjson.MarshalerError`. Generated encoders append and have no

@@ -421,9 +421,9 @@ var payloadPlaces = []struct {
 // JSON while adding to it, or taking fields away, are refused too. See also
 // FuzzJSONPayloads.
 func TestJSONEncoder_Payloads(t *testing.T) {
-	good := []string{`{}`, `{"a":[1,2,{"b":null}]}`, `"text"`, `1.5e3`, `true`, `null`, ` {"a":1} `, "{\n\"a\": 1\n}", "", "\n"}
+	good := []string{`{}`, `{"a":[1,2,{"b":null}]}`, `"text"`, `1.5e3`, `true`, `null`, ` {"a":1} `, "{\n\"a\": 1\n}", "{\r\n\"a\":\r\r1}", "", "\n", "\r\n"}
 	bad := []string{
-		`nope`, `{`, `{"a":1`, `{"a":1}}`, `1 2`, `{"a":"\x01"}`, "\xff", " ", "\r\n", "\"a\nb\"",
+		`nope`, `{`, `{"a":1`, `{"a":1}}`, `1 2`, `{"a":"\x01"}`, "\xff", " ", " \r\n", "\"a\nb\"", "\"a\rb\"",
 		// Valid as a part of a message, not as a value.
 		`1,"offset":999`,
 		`{}},"x":{"a":1`,
@@ -437,6 +437,7 @@ func TestJSONEncoder_Payloads(t *testing.T) {
 		if ok {
 			require.True(t, cfjson.Valid(data), "%q: %s", raw, data)
 			require.NotContains(t, string(data), "\n")
+			require.NotContains(t, string(data), "\r")
 		} else {
 			require.ErrorIs(t, err, errInvalidJSON)
 		}

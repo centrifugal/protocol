@@ -115,12 +115,27 @@ func TestAppendRaw(t *testing.T) {
 		{"payload passed through as is", []byte(`{"a":  1}`), `{"a":  1}`},
 		{"newlines are dropped", []byte("{\n\"a\":\n1\n}\n"), `{"a":1}`},
 		{"only newlines becomes null", []byte("\n\n"), `null`},
+		{"carriage return is dropped", []byte("{\"a\":1,\r\"b\":2}"), `{"a":1,"b":2}`},
+		{"carriage returns are dropped", []byte("\r{\"a\":1,\r\r\"b\":2}\r"), `{"a":1,"b":2}`},
+		{"CRLF is dropped", []byte("{\r\n  \"a\": 1\r\n}\r\n"), `{  "a": 1}`},
+		{"escaped line breaks are kept", []byte(`{"a":"\r\n"}`), `{"a":"\r\n"}`},
+		{"only carriage returns becomes null", []byte("\r\r"), `null`},
+		{"only CRLF becomes null", []byte("\r\n"), `null`},
 		{"appended after other data", []byte("1"), `1`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := string(AppendRaw(nil, tt.src)); got != tt.want {
 				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+			// What is in the buffer already is not touched, line breaks in
+			// it included, and neither is the value.
+			src := string(tt.src)
+			if got := string(AppendRaw([]byte("x\r\n"), tt.src)); got != "x\r\n"+tt.want {
+				t.Fatalf("got %q after a prefix, want %q", got, "x\r\n"+tt.want)
+			}
+			if string(tt.src) != src {
+				t.Fatalf("value changed to %q from %q", tt.src, src)
 			}
 		})
 	}
@@ -167,21 +182,25 @@ func TestAppendScalars(t *testing.T) {
 // less.
 func TestValidRaw(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"":                 true,
-		"\n":               true,
-		"\n\n":             true,
-		`{}`:               true,
-		` [1, "a", null] `: true,
-		"{\n\"a\": 1\n}":   true,
-		`1`:                true,
-		" ":                false,
-		"\r\n":             false,
-		`{`:                false,
-		`1,"b":2`:          false,
-		`{}},"x":{"a":1`:   false,
-		`{} {}`:            false,
-		`"a` + "\n" + `b"`: false,
-		"\xff":             false,
+		"":                   true,
+		"\n":                 true,
+		"\n\n":               true,
+		`{}`:                 true,
+		` [1, "a", null] `:   true,
+		"{\n\"a\": 1\n}":     true,
+		`1`:                  true,
+		" ":                  false,
+		"\r":                 true,
+		"\r\n":               true,
+		"{\r\r\"a\": 1\r\n}": true,
+		" \r":                false,
+		`"a` + "\r" + `b"`:   false,
+		`{`:                  false,
+		`1,"b":2`:            false,
+		`{}},"x":{"a":1`:     false,
+		`{} {}`:              false,
+		`"a` + "\n" + `b"`:   false,
+		"\xff":               false,
 	} {
 		if got := ValidRaw([]byte(raw)); got != want {
 			t.Errorf("ValidRaw(%q) = %v, want %v", raw, got, want)
@@ -192,5 +211,17 @@ func TestValidRaw(t *testing.T) {
 		if written := AppendRaw(nil, []byte(raw)); want && !Valid(written) {
 			t.Errorf("AppendRaw(%q) wrote %q", raw, written)
 		}
+	}
+}
+
+type crlfMarshaler struct{}
+
+func (crlfMarshaler) MarshalJSON() ([]byte, error) {
+	return []byte("{\r\n\"a\":\r\r1}"), nil
+}
+
+func TestAppendMarshaler_LineBreaks(t *testing.T) {
+	if got := string(AppendMarshaler([]byte("x"), crlfMarshaler{})); got != `x{"a":1}` {
+		t.Fatalf("got %q", got)
 	}
 }

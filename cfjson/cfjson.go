@@ -1,7 +1,6 @@
 package cfjson
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 )
@@ -107,16 +106,9 @@ func AppendMarshaler(b []byte, m Marshaler) []byte {
 	if err != nil || !Valid(data) {
 		panic(&MarshalerError{Type: fmt.Sprintf("%T", m), Err: err})
 	}
-	// Like AppendRaw: what is written has no newlines in it. In valid JSON
-	// they are whitespace between tokens, which may go.
-	for {
-		n := bytes.IndexByte(data, '\n')
-		if n < 0 {
-			return append(b, data...)
-		}
-		b = append(b, data[:n]...)
-		data = data[n+1:]
-	}
+	// Like AppendRaw: what is written has no newlines and carriage returns in
+	// it. In valid JSON they are whitespace between tokens, which may go.
+	return appendWithoutLineBreaks(b, data)
 }
 
 // Marshal returns the JSON encoding of v, or the *MarshalerError of a

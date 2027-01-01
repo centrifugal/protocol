@@ -229,8 +229,9 @@ func FuzzJSONPayloads(f *testing.F) {
 
 		// What is accepted is what encoding/json takes for one JSON value
 		// (it does not mind invalid UTF-8, which is not JSON), or nothing: no
-		// payload, or newlines, which are dropped.
-		blank := len(bytes.ReplaceAll(raw, []byte("\n"), nil)) == 0
+		// payload, or line breaks, which are dropped.
+		written := bytes.ReplaceAll(bytes.ReplaceAll(raw, []byte("\n"), nil), []byte("\r"), nil)
+		blank := len(written) == 0
 		want := blank || (json.Valid(raw) && utf8.Valid(raw))
 		if (err == nil) != want {
 			t.Fatalf("payload %q: error %v, want accepted = %v", raw, err, want)
@@ -238,7 +239,7 @@ func FuzzJSONPayloads(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if !json.Valid(data) || bytes.IndexByte(data, '\n') >= 0 {
+		if !json.Valid(data) || bytes.ContainsAny(data, "\r\n") {
 			t.Fatalf("payload %q encoded to %q", raw, data)
 		}
 		if blank {
@@ -251,7 +252,7 @@ func FuzzJSONPayloads(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expected = bytes.ReplaceAll(expected, []byte(marker), bytes.ReplaceAll(raw, []byte("\n"), nil))
+		expected = bytes.ReplaceAll(expected, []byte(marker), written)
 		if !bytes.Equal(data, expected) {
 			t.Fatalf("payload %q:\n     got %s\nexpected %s", raw, data, expected)
 		}

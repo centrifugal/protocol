@@ -421,9 +421,9 @@ var payloadPlaces = []struct {
 // JSON while adding to it, or taking fields away, are refused too. See also
 // FuzzJSONPayloads.
 func TestJSONEncoder_Payloads(t *testing.T) {
-	good := []string{`{}`, `{"a":[1,2,{"b":null}]}`, `"text"`, `1.5e3`, `true`, `null`, ` {"a":1} `, "{\n\"a\": 1\n}", "{\r\n\"a\":\r\r1}", "", "\n", "\r\n"}
+	good := []string{`{}`, `{"a":[1,2,{"b":null}]}`, `"text"`, `1.5e3`, `true`, `null`, ` {"a":1} `, "{\n\"a\": 1\n}", "{\r\n\"a\":\r\r1}", "", "\n"}
 	bad := []string{
-		`nope`, `{`, `{"a":1`, `{"a":1}}`, `1 2`, `{"a":"\x01"}`, "\xff", " ", " \r\n", "\"a\nb\"", "\"a\rb\"",
+		`nope`, `{`, `{"a":1`, `{"a":1}}`, `1 2`, `{"a":"\x01"}`, "\xff", " ", "\r\n", "\"a\nb\"", "\"a\rb\"",
 		// Valid as a part of a message, not as a value.
 		`1,"offset":999`,
 		`{}},"x":{"a":1`,

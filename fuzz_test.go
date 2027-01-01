@@ -229,9 +229,9 @@ func FuzzJSONPayloads(f *testing.F) {
 
 		// What is accepted is what encoding/json takes for one JSON value
 		// (it does not mind invalid UTF-8, which is not JSON), or nothing: no
-		// payload, or line breaks, which are dropped.
+		// payload, or newlines, which are dropped.
 		written := bytes.ReplaceAll(bytes.ReplaceAll(raw, []byte("\n"), nil), []byte("\r"), nil)
-		blank := len(written) == 0
+		blank := len(bytes.ReplaceAll(raw, []byte("\n"), nil)) == 0
 		want := blank || (json.Valid(raw) && utf8.Valid(raw))
 		if (err == nil) != want {
 			t.Fatalf("payload %q: error %v, want accepted = %v", raw, err, want)

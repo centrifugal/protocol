@@ -231,9 +231,10 @@ func ValidRaw(raw []byte) bool {
 	if len(raw) == 0 || Valid(raw) {
 		return true
 	}
-	// Nothing but line breaks, which AppendRaw drops.
+	// Nothing but newlines, which AppendRaw drops. It drops carriage returns
+	// too, but a value of whitespace with them is refused, as one of spaces is.
 	for _, c := range raw {
-		if c != '\n' && c != '\r' {
+		if c != '\n' {
 			return false
 		}
 	}

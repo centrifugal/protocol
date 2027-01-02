@@ -44,6 +44,10 @@ const (
 	FrameTypeRefresh
 	FrameTypeSubRefresh
 	FrameTypeSend
+
+	// FrameTypePushResume is a resume ticket push (Push.rsm). Defined after the
+	// commands so the values of the frame types above stay stable.
+	FrameTypePushResume
 )
 
 // String returns a snake_case name of the frame type, suitable for using as a
@@ -96,6 +100,9 @@ func (f FrameType) String() string {
 		return "refresh"
 	case FrameTypeSend:
 		return "send"
+
+	case FrameTypePushResume:
+		return "push_resume"
 
 	default:
 		return "unknown"

@@ -36,6 +36,7 @@ func TestFrameType_String(t *testing.T) {
 		{FrameTypeSubRefresh, "sub_refresh"},
 		{FrameTypeRefresh, "refresh"},
 		{FrameTypeSend, "send"},
+		{FrameTypePushResume, "push_resume"},
 		{FrameType(0), "unknown"},
 		{FrameType(255), "unknown"},
 	}
